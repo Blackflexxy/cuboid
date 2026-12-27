@@ -38,11 +38,11 @@ target_sources(CuboidComposer PRIVATE ${cuboid_common} ${cuboid_composer} compos
 cuboid_setup(CuboidComposer)
 target_link_libraries(CuboidComposer PRIVATE cuboid_render cuboid_formats cuboid_dee cuboid_import)
 
-# JUCE writes moduleinfo.json into the VST3 after signing it, which breaks the seal. Sign again.
+# JUCE writes moduleinfo.json into the VST3 after signing it, which breaks the seal, and does not sign the others.
 if(APPLE)
-  foreach(t CuboidSender CuboidComposer)
-    add_custom_command(TARGET ${t}_VST3 POST_BUILD
-      COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:${t}_VST3>" VERBATIM)
+  foreach(t CuboidSender_VST3 CuboidSender_AU CuboidComposer_VST3 CuboidComposer_AU CuboidComposer_Standalone)
+    add_custom_command(TARGET ${t} POST_BUILD
+      COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:${t}>" VERBATIM)
   endforeach()
 endif()
 
