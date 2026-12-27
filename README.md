@@ -84,8 +84,8 @@ session. It has no transport, so masters are exported from the plugin.
 ## Known limits
 
 - Tested in REAPER 7.86 only: `.rpp` import, offline render and export. The import button, live playback, the AU
-  versions and other DAWs have not been tried. On Linux only the automated tests have run, with a stand-in for DEE:
-  no DAW and no real DEE yet. The Windows version compiles, but its tests have not run, so treat it as untested.
+  versions and other DAWs have not been tried. On Windows and Linux only the automated tests have run, with a stand-in
+  for DEE: no DAW and no real DEE yet.
 - Monitoring is not Dolby's renderer: size is approximate, snap always takes the nearest speaker, binaural is our own.
 - Objects are moved in Sender; Composer's view is read-only.
 - DAMF cannot store object names or binaural "mid". Our ADM reads as 24 fps in Dolby's tools (timing is not affected).

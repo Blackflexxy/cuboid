@@ -251,7 +251,7 @@ static void encodeState() {
     a.setExportOptions(o); MemoryBlock m; a.getStateInformation(m);
     ComposerProcessor b; b.setStateInformation(m.getData(), int(m.getSize())); CHECK(b.exportOptions() == o);
     CHECK(encodeProblem(o, 96000).contains("48 kHz"));
-    const auto run = deeOptions(o); CHECK(run.outputs.size() == 4); if (run.outputs.size() == 4) { CHECK(run.outputs[1].file == "/x/y.ddp71.ec3"); CHECK(run.outputs[3].file == "/x/y.ac4"); CHECK(run.outputs[0].dataRate == 768); }
+    const auto run = deeOptions(o); CHECK(run.outputs.size() == 4); if (run.outputs.size() == 4) { CHECK(run.outputs[1].file == toPath(File("/x/y.ddp71.ec3"))); CHECK(run.outputs[3].file == toPath(File("/x/y.ac4"))); CHECK(run.outputs[0].dataRate == 768); }
     // State from before there were several formats.
     ValueTree old("CuboidComposer"), e("export"); e.setProperty("file", "/x/old.wav", nullptr); e.setProperty("adm", true, nullptr); e.setProperty("encode", true, nullptr);
     e.setProperty("music", false, nullptr); e.setProperty("drc", "film_light", nullptr); e.setProperty("rate", 640, nullptr); old.appendChild(e, nullptr);
