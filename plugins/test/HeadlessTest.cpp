@@ -328,11 +328,12 @@ static void editors(Head& h, Src& a, Src& b, Src& bed, Comp& c, const File& dir)
 }
 int main(int argc, char** argv) {
     if (argc < 2) { std::cout << "usage: cuboid_plugin_test <work dir> [--dee]\n"; return 2; }
+    std::cout << std::unitbuf; // keep what was printed before a crash
     ScopedJuceInitialiser_GUI gui;
     const File dir = File::getCurrentWorkingDirectory().getChildFile(argv[1]); dir.createDirectory();
     keyframes();
     Head h;
-    {
+    try {
         Src a(h, "Lead vocal", 1, 0.25f), b(h, "Guitars", 2, 0.125f); Comp c(h);
         live(h, a, b, c);
         {
@@ -342,7 +343,7 @@ int main(int argc, char** argv) {
             editors(h, a, b, bed, c, dir);
         }
         edges(h, a, c, dir); ahead(h, a, c, dir); state(h, a, c); encodeState(); layouts(h, a);
-    }
+    } catch (const std::exception& e) { ++failures; std::cout << "EXCEPTION " << e.what() << "\n"; }
     std::cout << (failures ? "FAILED " + std::to_string(failures) : std::string("all passed")) << "\n";
     return failures != 0;
 }

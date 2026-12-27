@@ -162,6 +162,8 @@ String ComposerProcessor::arm() {
     if (rate_ != 48000 && rate_ != 96000) return "Export needs a 48 or 96 kHz project.";
     if (sources_.empty()) return "No sources. Add Cuboid Sender to your tracks, in this session.";
     if (export_.file == File()) return "Choose a file first.";
+    // hasWriteAccess() asks the parent when a folder does not exist.
+    if (!export_.file.getParentDirectory().isDirectory()) return "No such folder: " + export_.file.getParentDirectory().getFullPathName();
     if (!export_.file.getParentDirectory().hasWriteAccess()) return "Cannot write to " + export_.file.getParentDirectory().getFullPathName();
     if (const auto why = encodeProblem(export_, rate_); why.isNotEmpty()) return why;
     const auto plan = planTake();

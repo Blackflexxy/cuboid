@@ -84,8 +84,9 @@ jobs:
         run: |
           find_test() { find build/plugins -type f \( -name "$1" -o -name "$1.exe" \) -path '*Release*' | head -1; }
           run=(); [ "$RUNNER_OS" = Linux ] && run=(xvfb-run -a)
-          "${run[@]}" "$(find_test cuboid_plugin_test)" test-out/plugin
-          "${run[@]}" "$(find_test cuboid_import_test)" test-out/import "build/plugins/CuboidSender_artefacts/Release/VST3/Cuboid Sender.vst3"
+          "${run[@]}" "$(find_test cuboid_plugin_test)" test-out/plugin || failed=$?
+          "${run[@]}" "$(find_test cuboid_import_test)" test-out/import "build/plugins/CuboidSender_artefacts/Release/VST3/Cuboid Sender.vst3" || failed=$?
+          exit ${failed:-0}
       - name: Package
         run: ./scripts/package.sh build "cuboid-${{ matrix.name }}"
       - uses: actions/upload-artifact@v7

@@ -447,6 +447,7 @@ static std::string hardMaster(const File& dir) {
 }
 int main(int argc, char** argv) {
     if (argc < 2) { std::cout << "usage: cuboid_import_test <work dir> [<Cuboid Sender.vst3>] [<master> ...]\n"; return 2; }
+    std::cout << std::unitbuf;
     ScopedJuceInitialiser_GUI gui;
     const File dir = File::getCurrentWorkingDirectory().getChildFile(argv[1]); dir.createDirectory();
     try {
