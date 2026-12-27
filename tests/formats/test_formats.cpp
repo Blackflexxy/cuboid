@@ -101,10 +101,15 @@ TEST_CASE("long ramps are stored as small steps on the same line") {
     CHECK(fmt::storedKeys({"late", {{5, 9, at(1, 1, 1)}}}, 10, 48000)[0].sample == 0);
 }
 TEST_CASE("masters survive a round trip") {
+#ifdef _WIN32
+    const char* kName = "Мій 'mix' #1"; // no double quotes in file names there
+#else
+    const char* kName = "Мій \"mix\" #1";
+#endif
     TempDir d;
     for (uint32_t sr : {48000u, 96000u}) for (bool adm : {false, true}) {
         const auto s = testScene(sr); const int n = 48000;
-        const auto p = d.p / fmt::fromUtf8(adm ? "Мій \"mix\" #1.wav" : "Мій \"mix\" #1.atmos");
+        const auto p = d.p / fmt::fromUtf8(std::string(kName) + (adm ? ".wav" : ".atmos"));
         const auto w = adm ? makeAdmWriter() : makeDamfWriter();
         const auto a = save(*w, p, s, n);
         const auto r = openMaster(p);

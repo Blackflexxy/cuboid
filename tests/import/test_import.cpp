@@ -93,7 +93,7 @@ TEST_CASE("channels past 128 are split off, and only those") {
     CHECK((reaperMonoMode(0) == 3 && reaperMonoMode(63) == 66 && reaperMonoMode(64) == 131 && reaperMonoMode(127) == 194));
     REQUIRE(writeSplit(p, m));
     CHECK(fs::file_size(p.files[1].path) == 68 + 20000 * 6 * 3);
-    std::ifstream f(p.files[1].path, std::ios::binary); f.seekg(68 + 5 * 3); uint8_t b[3]; f.read(reinterpret_cast<char*>(b), 3);
+    std::ifstream f(p.files[1].path, std::ios::binary); f.seekg(68 + 5 * 3); uint8_t b[3]; f.read(reinterpret_cast<char*>(b), 3); f.close();
     CHECK(std::abs((b[0] | b[1] << 8 | b[2] << 16) / 8388608.0 - 0.134) < 1e-6);
     CHECK_FALSE(writeSplit(p, m, [](double) { return false; })); fs::remove(p.files[1].path);
     Memory small({o.begin(), o.begin() + 64}, 20000); CHECK(planImport(small, opt).files.size() == 1);

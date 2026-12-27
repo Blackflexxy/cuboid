@@ -114,10 +114,12 @@ struct Child {
         const auto gone = [this] { return reap() && ::kill(-group, 0) != 0; };
         if (!gone()) {
             ::kill(-group, SIGTERM);
-            for (int i = 0; i < 200 && !gone(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (!gone() && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         // Bounded, because in a container nobody may collect the grandchildren.
-        for (int i = 0; i < 1000 && !gone(); ++i) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!gone() && std::chrono::steady_clock::now() < until) {
             ::kill(-group, SIGKILL);
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
