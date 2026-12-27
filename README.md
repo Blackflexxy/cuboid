@@ -30,8 +30,7 @@ Windows x86_64. Linux packages are listed in `.github/workflows/build.yml`. On W
 Plugins land in `build/plugins/*_artefacts/Release/` and are not installed automatically. `-DCUBOID_UNIVERSAL=ON` builds for
 both Mac processors, and `./scripts/package.sh build <name>` makes an archive.
 
-GitHub Actions builds and tests Linux and Windows on every push, and macOS too when started by hand or for a tag `v*`,
-which also makes a release with all three archives.
+GitHub Actions builds and tests all three systems on every push. A tag `v*` also makes a release with the archives.
 
 ## Install
 
@@ -94,4 +93,4 @@ session. It has no transport, so masters are exported from the plugin.
 
 ## Licence
 
-No licence has been chosen for this code yet. JUCE is AGPLv3 or commercial, which applies to any plugin you distribute.
+AGPL-3.0, see `LICENSE`. JUCE is used under the same licence.

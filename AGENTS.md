@@ -46,7 +46,7 @@ Tests against Dolby's tools skip themselves when the tools are absent. Sources a
 
 - **Paths**: `utf8()` and `fromUtf8()` from `cuboid/Path.h`, or `toPath(File)` in plugins; never `path.string()` or a path
   made from `std::string` in `core/` and `plugins/`. On Windows those use the system's code page.
-- macOS CI minutes cost ten times as much: check Linux and Windows first, then start macOS by hand.
+- The repository is public: no personal data, and no files made by Dolby's tools (keep a checksum instead).
 
 ## Facts that cost time to find
 
