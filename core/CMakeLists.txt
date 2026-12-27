@@ -1,0 +1,13 @@
+# One static library per module, so modules build and test independently.
+add_library(cuboid_scene STATIC src/Scene.cpp)
+target_include_directories(cuboid_scene PUBLIC include)
+target_compile_options(cuboid_scene PRIVATE -Wall -Wextra)
+foreach(m formats dee render bus import)
+  file(GLOB srcs CONFIGURE_DEPENDS src/${m}/*.cpp)
+  if(srcs)
+    add_library(cuboid_${m} STATIC ${srcs})
+    target_link_libraries(cuboid_${m} PUBLIC cuboid_scene)
+    target_compile_options(cuboid_${m} PRIVATE -Wall -Wextra)
+  endif()
+endforeach()
+target_link_libraries(cuboid_import PUBLIC cuboid_formats)
