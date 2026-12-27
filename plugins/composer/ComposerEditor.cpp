@@ -234,7 +234,7 @@ void ComposerEditor::showTake() {
             break;
         case P::Done:
             m = "Done, " + time(t->seconds) + ": " + t->options.file.getFullPathName();
-            for (auto& out : deeOptions(t->options).outputs) m << ", " << String::fromUTF8(out.file.filename().c_str());
+            for (auto& out : deeOptions(t->options).outputs) m << ", " << String::fromUTF8(utf8(out.file.filename()).c_str());
             colour = t->warnings.isEmpty() ? theme::good : theme::text; break;
         case P::Cancelled: m = t->masterWritten ? "Encoding cancelled. The master and the finished files were kept: " + t->options.file.getFullPathName() : String("Cancelled. Nothing was written."); break;
         case P::Failed: m = (t->masterWritten ? "" : "Export failed. ") + t->error; colour = theme::bad; break;
