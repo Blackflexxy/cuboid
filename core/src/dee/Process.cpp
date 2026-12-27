@@ -1,4 +1,5 @@
 #include "Internal.h"
+#include "cuboid/Path.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -72,11 +73,7 @@ std::string Output::errors() const {
     return s;
 }
 
-#ifdef _WIN32
-Args runTool(const Command&, const std::string&, const std::function<void(double)>&, const std::atomic<bool>*) {
-    throw std::runtime_error("running DEE is not implemented on Windows yet");
-}
-#else
+#ifndef _WIN32 // ProcessWin.cpp has the other one
 namespace {
 struct Fd {
     int fd = -1;
@@ -119,7 +116,8 @@ struct Child {
             ::kill(-group, SIGTERM);
             for (int i = 0; i < 200 && !gone(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        while (!gone()) {
+        // Bounded, because in a container nobody may collect the grandchildren.
+        for (int i = 0; i < 1000 && !gone(); ++i) {
             ::kill(-group, SIGKILL);
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
@@ -150,6 +148,9 @@ pid_t spawn(const std::filesystem::path& exe, const Args& args, int out) {
     flags |= POSIX_SPAWN_CLOEXEC_DEFAULT; // the host's own descriptors stay in the host
     char** env = *_NSGetEnviron();
 #else
+#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 34)
+    posix_spawn_file_actions_addclosefrom_np(&fa, 3);
+#endif
     char** env = environ;
 #endif
     posix_spawnattr_setpgroup(&at, 0);
@@ -160,9 +161,9 @@ pid_t spawn(const std::filesystem::path& exe, const Args& args, int out) {
     posix_spawnattr_destroy(&at);
     if (e == 0) return pid;
 #ifdef __APPLE__
-    if (e == EBADARCH) throw std::runtime_error("cannot run " + exe.string() + ": it is an Intel program and Rosetta is not installed");
+    if (e == EBADARCH) throw std::runtime_error("cannot run " + utf8(exe) + ": it is an Intel program and Rosetta is not installed");
 #endif
-    failErrno("cannot run " + exe.string(), e);
+    failErrno("cannot run " + utf8(exe), e);
 }
 }
 

@@ -20,11 +20,10 @@
 namespace cuboid::bus {
 namespace {
 constexpr uint64_t kGone = ~0ull;
-uint64_t fnv(const std::string& s) {
-    uint64_t h = 14695981039346656037ull;
-    for (unsigned char c : s) h = (h ^ c) * 1099511628211ull;
-    return h;
-}
+struct Fd {
+    int fd = -1;
+    ~Fd() { if (fd >= 0) ::close(fd); }
+};
 /// 24-bit tag of the start time; 0 = unknown (a sandbox may refuse), 1 << 24 = exited.
 uint64_t startTag(pid_t pid) noexcept {
 #ifdef __APPLE__
@@ -37,28 +36,26 @@ uint64_t startTag(pid_t pid) noexcept {
     h = (h * 0x9E3779B97F4A7C15ull) >> 40;
     return h ? h : 1;
 #else
-    (void) pid;
-    return 0;
+    char path[32], text[512];
+    std::snprintf(path, sizeof path, "/proc/%d/stat", int(pid));
+    Fd f{::open(path, O_RDONLY | O_CLOEXEC)};
+    const auto n = f.fd < 0 ? 0 : ::read(f.fd, text, sizeof text - 1);
+    if (n <= 0) return 0;
+    text[n] = 0;
+    // "pid (name) state ...", with the start time as field 22. The name may hold spaces and brackets.
+    const char* p = std::strrchr(text, ')');
+    if (!p || !p[1]) return 0;
+    if (p[2] == 'Z' || p[2] == 'X') return 1u << 24;
+    for (int field = 2; p && field < 22; ++field) p = std::strchr(p + 1, ' ');
+    if (!p) return 0;
+    const uint64_t h = ((std::strtoull(p, nullptr, 10) + 1) * 0x9E3779B97F4A7C15ull) >> 40;
+    return h ? h : 1;
 #endif
 }
-struct Fd {
-    int fd = -1;
-    ~Fd() { if (fd >= 0) ::close(fd); }
-};
 int openName(Backend b, const std::string& name, bool create) {
     const int flags = O_RDWR | (create ? O_CREAT : 0);
     return b == Backend::Shm ? ::shm_open(name.c_str(), flags, 0600)
                              : ::open(name.c_str(), flags | O_NOFOLLOW | O_CLOEXEC, 0600);
-}
-bool anyLiveMember(Header& h) {
-    bool live = false;
-    for (auto& m : h.members) {
-        auto id = m.load();
-        if (!id) continue;
-        if (isAlive(id)) live = true;
-        else m.compare_exchange_strong(id, 0);
-    }
-    return live;
 }
 bool nameStillMeans(Backend b, const std::string& name, uint64_t uid) {
     Fd f{openName(b, name, false)};
@@ -98,6 +95,7 @@ std::string fileDirectory(std::string& why) {
     if (!bases[0].empty()) bases[0] += "/Library/Caches";
     if (const auto n = confstr(_CS_DARWIN_USER_TEMP_DIR, buf, sizeof buf); n > 0 && n <= sizeof buf) bases[1] = buf;
 #else
+    if (!bases[0].empty()) { bases[0] += "/.cache"; ::mkdir(bases[0].c_str(), 0700); }
     bases[1] = "/tmp";
 #endif
     for (auto& base : bases) {
@@ -126,6 +124,8 @@ bool isAlive(uint64_t id) noexcept {
     const auto now = startTag(pid);
     return now >> 24 ? false : !now || !tag || now == tag;
 }
+// 31 characters is the limit for shm names on macOS.
+std::string shmName(const std::string& session) { return "/cuboid-" + sessionHash(std::to_string(geteuid()) + "/" + session); }
 std::shared_ptr<Region> Region::open(Backend b, const std::string& name, std::string& why, bool& fatal) {
     fatal = false;
     for (int attempt = 0; attempt < 1000; ++attempt) {
@@ -159,24 +159,13 @@ std::shared_ptr<Region> Region::open(Backend b, const std::string& name, std::st
         }
         const bool wrong = word != (kMagic | kVersion) || st.st_size < off_t(sizeof(Layout));
         if (wrong && (word >> 32) == (kMagic >> 32) && anyLiveMember(h)) {
-            why = "another Cuboid plugin with bus layout version " + std::to_string(word & 0xffffffff) + " is running, this one has version "
-                + std::to_string(kVersion) + "; update all Cuboid plugins and reopen the project";
+            why = otherVersion(word);
             fatal = true;
             munmap(p, kPage);
             return nullptr;
         }
         int member = -1;
-        if (!wrong) {
-            const auto me = selfId();
-            for (int pass = 0; pass < 2 && member < 0; ++pass) {
-                for (int i = 0; i < int(std::size(h.members)) && member < 0; ++i) {
-                    uint64_t none = 0;
-                    if (h.members[i].compare_exchange_strong(none, me)) member = i;
-                }
-                if (member < 0) anyLiveMember(h); // drops the dead
-            }
-            if (member < 0) { why = "too many processes in this session"; fatal = true; munmap(p, kPage); return nullptr; }
-        }
+        if (!wrong && (member = join(h)) < 0) { why = "too many processes in this session"; fatal = true; munmap(p, kPage); return nullptr; }
         if (wrong || h.closing.load() != 0) { // left over by another version, or being removed right now
             if (member >= 0) h.members[member].store(0);
             if (wrong && (word >> 32) != (kMagic >> 32)) { why = "existing region is not a Cuboid bus"; fatal = true; munmap(p, kPage); return nullptr; }
@@ -216,17 +205,15 @@ std::shared_ptr<Session> Session::open(const std::string& session, std::string* 
     std::lock_guard lock(mutex);
     std::erase_if(open, [](auto& e) { return e.second.expired(); });
     if (auto s = open[session].lock()) return s;
-    char id[24]; // POSIX shm names are limited to 31 characters on macOS
-    std::snprintf(id, sizeof id, "%016llx", static_cast<unsigned long long>(fnv(std::to_string(geteuid()) + "/" + session)));
     const auto* only = std::getenv("CUBOID_BUS_BACKEND"); // "shm" or "file", for tests and support
     auto s = std::make_shared<Session>();
     std::string why[2];
     bool fatal = false;
-    if (!only || std::strcmp(only, "file") != 0) s->shm = Region::open(Backend::Shm, std::string("/cuboid-") + id, why[0], fatal);
+    if (!only || std::strcmp(only, "file") != 0) s->shm = Region::open(Backend::Shm, shmName(session), why[0], fatal);
     else why[0] = "disabled";
     if (!fatal) {
         if (only && std::strcmp(only, "shm") == 0) why[1] = "disabled";
-        else if (const auto dir = fileDirectory(why[1]); !dir.empty()) s->file = Region::open(Backend::File, dir + "/" + id + ".bus", why[1], fatal);
+        else if (const auto dir = fileDirectory(why[1]); !dir.empty()) s->file = Region::open(Backend::File, dir + "/" + shmName(session).substr(8) + ".bus", why[1], fatal);
     }
     if (fatal || (!s->shm && !s->file)) {
         if (error) *error = "Cannot open the Cuboid bus. Shared memory: " + (why[0].empty() ? "ok" : why[0]) + ". File: " + (why[1].empty() ? "not tried" : why[1]) + ".";

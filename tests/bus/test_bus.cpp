@@ -1,33 +1,21 @@
 // Other processes are this same executable, started with the hidden test case "child" and a script
 // in the environment; they talk back through a pipe.
-#include "../../core/src/bus/Region.h"
+#include "Os.h"
 #include <atomic>
-#include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <cmath>
-#include <csignal>
-#include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <functional>
 #include <iostream>
 #include <map>
-#include <mach-o/dyld.h>
-#include <pwd.h>
-#include <spawn.h>
 #include <sstream>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
 #include <thread>
-#include <unistd.h>
 using namespace cuboid;
 using namespace std::chrono_literals;
-extern char** environ;
 namespace {
 std::string freshSession() {
     static int n = 0;
-    return "test-" + std::to_string(getpid()) + "-" + std::to_string(++n);
+    return "test-" + std::to_string(processId()) + "-" + std::to_string(++n);
 }
 /// Exactly representable, different for each slot, pass and sample.
 float sample(int slot, int pass, int64_t t) { return float((t & 0xffff) + 65536 * (slot & 127) ) + float(pass) * 0.0625f; }
@@ -53,40 +41,6 @@ bool silent(const Got& g) {
     for (float f : g.audio) if (f != 0) return false;
     return g.result == BusRead::Missing;
 }
-struct Child {
-    pid_t pid = -1;
-    int out = -1;
-    Child(const std::string& role, const std::string& session, std::vector<std::pair<std::string, std::string>> env = {}, const std::string& profile = {}) {
-        char self[4096];
-        uint32_t size = sizeof self;
-        _NSGetExecutablePath(self, &size);
-        std::vector<std::string> args{self, "child", "--allow-running-no-tests"};
-        if (!profile.empty()) args.insert(args.begin(), {"/usr/bin/sandbox-exec", "-p", profile});
-        env.push_back({"BUS_ROLE", role});
-        env.push_back({"BUS_SESSION", session});
-        std::vector<std::string> envs;
-        for (auto** e = environ; *e; ++e) envs.push_back(*e);
-        for (auto& [k, v] : env) { std::erase_if(envs, [&](auto& e) { return e.starts_with(k + "="); }); envs.push_back(k + "=" + v); }
-        auto raw = [](std::vector<std::string>& v) { std::vector<char*> p; for (auto& s : v) p.push_back(s.data()); p.push_back(nullptr); return p; };
-        int fds[2];
-        REQUIRE(pipe(fds) == 0);
-        posix_spawn_file_actions_t fa;
-        posix_spawn_file_actions_init(&fa);
-        posix_spawn_file_actions_adddup2(&fa, fds[1], 3);
-        posix_spawnattr_t at;
-        posix_spawnattr_init(&at);
-        posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT);
-        for (int fd : {0, 1, 2}) posix_spawn_file_actions_addinherit_np(&fa, fd);
-        auto a = raw(args), e = raw(envs);
-        REQUIRE(posix_spawn(&pid, a[0], &fa, &at, a.data(), e.data()) == 0);
-        close(fds[1]);
-        out = fds[0];
-    }
-    std::string line() { std::string s; char c; while (::read(out, &c, 1) == 1 && c != '\n') s += c; return s; }
-    int wait() { int st = 0; if (pid > 0) waitpid(pid, &st, 0); pid = -1; return WIFEXITED(st) ? WEXITSTATUS(st) : -WTERMSIG(st); }
-    ~Child() { if (pid > 0) { kill(pid, SIGKILL); wait(); } close(out); }
-};
-void say(const std::string& s) { const auto l = s + "\n"; (void) !::write(3, l.data(), l.size()); }
 int env(const char* name, int otherwise) { auto* v = getenv(name); return v ? atoi(v) : otherwise; }
 
 void childMain(const std::string& role, const std::string& session) {
@@ -120,20 +74,7 @@ void childMain(const std::string& role, const std::string& session) {
     }
     say("sent");
     if (role == "hang") for (int64_t t = total;; t += block) for (auto& x : w) send(*x, t, block);
-    if (role == "stay" || role == "slow") pause();
-}
-std::string shmName(const std::string& session) {
-    uint64_t h = 14695981039346656037ull;
-    for (unsigned char c : std::to_string(geteuid()) + "/" + session) h = (h ^ c) * 1099511628211ull;
-    char s[40];
-    snprintf(s, sizeof s, "/cuboid-%016llx", (unsigned long long) h);
-    return s;
-}
-std::string filePath(const std::string& session) { return std::string(getpwuid(geteuid())->pw_dir) + "/Library/Caches/cuboid-" + std::to_string(geteuid()) + "/" + shmName(session).substr(8) + ".bus"; }
-bool leftovers(const std::string& session) {
-    const int fd = shm_open(shmName(session).c_str(), O_RDWR, 0);
-    if (fd >= 0) close(fd);
-    return fd >= 0 || access(filePath(session).c_str(), F_OK) == 0;
+    if (role == "stay" || role == "slow") stayForever();
 }
 }
 TEST_CASE("child", "[.child]") {
@@ -272,8 +213,7 @@ TEST_CASE("A killed writer frees its slot") {
         REQUIRE(c.line() == "slot 0");
         REQUIRE(c.line() == "sent");
         CHECK(r->source(2));
-        kill(c.pid, SIGKILL);
-        c.wait();
+        c.kill();
         const auto start = std::chrono::steady_clock::now();
         CHECK(silent(get(*r, 0, 1ll << 40, 64, true, 10s)));
         CHECK(std::chrono::steady_clock::now() - start < 2s);
@@ -295,7 +235,7 @@ TEST_CASE("A recycled pid does not keep a slot") {
     auto r = openBus(session);
     { auto w = joinBus(session, {}); }
     std::string why; bool fatal;
-    auto region = bus::Region::open(bus::Backend::Shm, shmName(session), why, fatal);
+    auto region = bus::Region::open(bus::Backend::Shm, bus::shmName(session), why, fatal);
     REQUIRE(region);
     region->slot(0).owner = bus::selfId() ^ (0x5555ull << 16); // our pid, somebody else's start time
     CHECK(r->isLive(0));
@@ -317,8 +257,9 @@ TEST_CASE("Any order, several sessions, no leftovers") {
         w->setInfo({std::string(300, 'x') + "end", 5, 3, 1});
         CHECK(r->source(0)->bedChannel == 3);
         CHECK(r->source(0)->name.size() == 136);
+#ifndef _WIN32
         struct stat st{};
-        const int fd = shm_open(shmName(a).c_str(), O_RDWR, 0);
+        const int fd = shm_open(bus::shmName(a).c_str(), O_RDWR, 0);
         REQUIRE(fd >= 0);
         fstat(fd, &st);
         close(fd);
@@ -326,6 +267,7 @@ TEST_CASE("Any order, several sessions, no leftovers") {
         REQUIRE(stat(filePath(a).c_str(), &st) == 0);
         CHECK((st.st_mode & 0777) == 0600);
         CHECK(st.st_blocks * 512 < 4 << 20); // sparse
+#endif
         CHECK(!r->source(-1));
         CHECK(!r->isLive(128));
         CHECK(silent(get(*r, 500, 0, 64)));
@@ -343,8 +285,8 @@ TEST_CASE("Opening and closing at the same time never splits the session") {
         for (int i = 0; i < 100; ++i) {
             // Region directly: Session would share one per process
             std::string why; bool fatal;
-            auto x = bus::Region::open(bus::Backend::Shm, shmName(session), why, fatal);
-            auto y = bus::Region::open(bus::Backend::Shm, shmName(session), why, fatal);
+            auto x = bus::Region::open(bus::Backend::Shm, bus::shmName(session), why, fatal);
+            auto y = bus::Region::open(bus::Backend::Shm, bus::shmName(session), why, fatal);
             if (!x || !y) { ++bad; std::lock_guard lock(m); reasons += why + "; "; }
             else if (x->header().uid != y->header().uid) { ++bad; std::lock_guard lock(m); reasons += "split; "; }
         }
@@ -356,12 +298,8 @@ TEST_CASE("Opening and closing at the same time never splits the session") {
 }
 TEST_CASE("Another layout version") {
     const auto session = freshSession();
-    const auto name = shmName(session);
-    const int fd = shm_open(name.c_str(), O_RDWR | O_CREAT, 0600);
-    REQUIRE(fd >= 0);
-    REQUIRE(ftruncate(fd, 65536) == 0);
-    auto* h = static_cast<bus::Header*>(mmap(nullptr, bus::kPage, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0));
-    close(fd);
+    RawRegion raw(bus::shmName(session));
+    auto* h = raw.header;
     h->magicVersion = bus::kMagic | 99;
     std::string error;
     SECTION("in use: refused") {
@@ -369,15 +307,15 @@ TEST_CASE("Another layout version") {
         CHECK(!openBus(session, &error));
         CHECK(error.find("version 99") != std::string::npos);
         h->members[5] = 0;
+        raw.abandon();
     }
     SECTION("not ours at all: refused") {
         h->magicVersion = 0x1234567812345678;
         CHECK(!openBus(session, &error));
         CHECK(error.find("not a Cuboid") != std::string::npos);
-        shm_unlink(name.c_str());
+        raw.unlink();
     }
     CHECK(openBus(session, &error)); // abandoned, or gone: replaced
-    munmap(h, bus::kPage);
     CHECK(!leftovers(session));
 }
 TEST_CASE("Garbage in shared memory does not crash the reader") {
@@ -385,7 +323,7 @@ TEST_CASE("Garbage in shared memory does not crash the reader") {
     auto w = joinBus(session, {});
     auto r = openBus(session);
     std::string why; bool fatal;
-    auto region = bus::Region::open(bus::Backend::Shm, shmName(session), why, fatal);
+    auto region = bus::Region::open(bus::Backend::Shm, bus::shmName(session), why, fatal);
     auto& s = region->slot(0);
     uint64_t x = 88172645463325252ull;
     auto rnd = [&] { x ^= x << 13; x ^= x >> 7; x ^= x << 17; return x % 3 ? x % 5000 : x; };
@@ -429,6 +367,7 @@ TEST_CASE("Threads in one process", "[threads]") { // for ThreadSanitizer
     CHECK(wrong == 0);
     CHECK(ok > 0);
 }
+#ifdef __APPLE__
 TEST_CASE("Restricted processes", "[sandbox]") {
     const std::string noShm = "(version 1)(allow default)(deny ipc-posix-shm*)", noFile = "(version 1)(allow default)(deny file-write* (subpath \"/Users\") (subpath \"/private/var/folders\"))",
                       others = "(version 1)(allow default)(deny process-info* (target others))(deny signal (target others))(deny sysctl-read (sysctl-name-prefix \"kern.proc\"))";
@@ -443,8 +382,7 @@ TEST_CASE("Restricted processes", "[sandbox]") {
             REQUIRE(c.line() == "sent");
             CHECK(matches(get(*r, 0, 640, 640), 0, 640));
             CHECK(r->source(0));
-            kill(c.pid, SIGKILL);
-            c.wait();
+            c.kill();
             CHECK(!r->source(0));
         }
     }
@@ -497,11 +435,11 @@ TEST_CASE("Apple's Audio Unit host sandbox", "[sandbox]") {
         if (l != "slot 0") continue;
         c.line();
         CHECK(matches(get(*r, 0, 640, 640), 0, 640));
-        kill(c.pid, SIGKILL);
-        c.wait();
+        c.kill();
         r->source(0);
     }
 }
+#endif
 TEST_CASE("Cost for 128 slots at 64 frames", "[.benchmark]") {
     const auto session = freshSession();
     std::vector<std::unique_ptr<BusWriter>> w;

@@ -1,5 +1,6 @@
 #pragma once
 #include "RtSwap.h"
+#include "cuboid/Path.h"
 #include "cuboid/Scene.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <array>
@@ -12,6 +13,7 @@ inline juce::StringArray assignNames() {
     for (int i = 0; i < kMaxBedChannels; ++i) a.add(juce::String("Bed ") + damfName(BedChannel(i)));
     return a;
 }
+inline std::filesystem::path toPath(const juce::File& f) { return fromUtf8(f.getFullPathName().toStdString()); }
 /// Never "-0.0".
 inline juce::String plainNumber(float v, int decimals) {
     const auto s = juce::String(v, decimals);

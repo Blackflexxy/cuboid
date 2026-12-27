@@ -1,4 +1,5 @@
 #include "Trace.h"
+#include "cuboid/Path.h"
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -23,7 +24,6 @@ size_t zoneOf(const Vec3& p) {
     return best;
 }
 std::string two(size_t n) { return (n < 10 ? "0" : "") + std::to_string(n); }
-std::string utf8(const fs::path& p) { const auto s = p.u8string(); return {s.begin(), s.end()}; }
 }
 const char* paramId(SendParam p) noexcept { return kParams[int(p)].id; }
 double toHost(SendParam p, double v) noexcept { const auto& r = kParams[int(p)]; return std::clamp((v - r.lo) / (r.hi - r.lo), 0.0, 1.0); }

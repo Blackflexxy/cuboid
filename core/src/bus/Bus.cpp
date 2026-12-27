@@ -5,13 +5,6 @@
 #include <cmath>
 #include <cstring>
 #include <thread>
-#ifdef _WIN32
-namespace cuboid {
-static const char* kNoWindows = "The Cuboid bus is not implemented on Windows yet.";
-std::unique_ptr<BusWriter> joinBus(const std::string&, const SourceInfo&, std::string* e) { if (e) *e = kNoWindows; return nullptr; }
-std::unique_ptr<BusReader> openBus(const std::string&, std::string* e) { if (e) *e = kNoWindows; return nullptr; }
-}
-#else
 namespace cuboid {
 namespace {
 using namespace bus;
@@ -374,4 +367,3 @@ std::unique_ptr<BusReader> openBus(const std::string& session, std::string* erro
     return s ? std::make_unique<Reader>(std::move(s)) : nullptr;
 }
 }
-#endif

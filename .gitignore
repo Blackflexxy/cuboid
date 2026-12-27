@@ -2,3 +2,6 @@ build*/
 external/
 .DS_Store
 *.ec3
+/cuboid-*.zip
+/cuboid-*.tar.gz
+/test-out/

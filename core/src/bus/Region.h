@@ -51,6 +51,12 @@ struct alignas(kPage) Header {
 struct Layout { Header header; Slot slots[kBusSlots]; };
 static_assert(sizeof(Header) == kPage);
 
+std::string sessionHash(const std::string&); ///< 16 hex digits
+std::string shmName(const std::string& session);
+bool anyLiveMember(Header&);  ///< drops the dead ones
+int join(Header&);            ///< index in `members`, -1 when full
+std::string otherVersion(uint64_t magicVersion);
+
 enum class Backend { Shm, File };
 class Region {
 public:
@@ -65,10 +71,11 @@ private:
     std::string name_;
     Layout* map_ = nullptr;
     int member_ = -1;
+    [[maybe_unused]] void* handle_ = nullptr; ///< Windows
 };
 /// Both backends of a session, shared by all plugins of this binary in this process.
 struct Session {
-    std::shared_ptr<Region> shm, file; // at least one is set
+    std::shared_ptr<Region> shm, file; // at least one is set; never `file` on Windows
     static std::shared_ptr<Session> open(const std::string& session, std::string* error);
 };
 }

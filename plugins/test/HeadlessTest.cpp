@@ -10,6 +10,14 @@ using namespace juce;
 static int failures = 0;
 #define CHECK(x) do { if (!(x)) { ++failures; std::cout << "  FAIL line " << __LINE__ << ": " #x "\n"; } } while (0)
 
+static void setEnv(const char* name, const String& value) {
+#if JUCE_WINDOWS
+    _wputenv_s(String(name).toWideCharPointer(), value.toWideCharPointer());
+#else
+    if (value.isEmpty()) ::unsetenv(name); else ::setenv(name, value.toRawUTF8(), 1);
+#endif
+}
+
 struct Head : AudioPlayHead {
     int64 pos = 0; bool playing = false;
     Optional<PositionInfo> getPosition() const override { PositionInfo p; p.setTimeInSamples(pos); p.setIsPlaying(playing); return p; }
@@ -149,7 +157,7 @@ static void take(Head& h, Src& a, Src& b, Src& bed, Comp& c, const File& dir, bo
     std::cout << "  " << t.seconds << " s; " << t.error << t.warnings.joinIntoString(" | ") << "\n";
     CHECK(t.phase == Take::Phase::Done); CHECK(t.overrun == 0);
     if (t.phase != Take::Phase::Done) return;
-    auto r = openMaster(o.file.getFullPathName().toStdString());
+    auto r = openMaster(toPath(o.file));
     const auto& s = r->scene();
     CHECK(s.lengthSamples == int64(blocks) * kBlock); CHECK(s.bed.size() == 8); CHECK(s.objects.size() == 3);
     CHECK(s.sampleRate == 48000);
@@ -181,7 +189,7 @@ static void edges(Head& h, Src& a, Comp& c, const File& dir) {
     h.pos = 0; a.run(); c.run(); // loop
     CHECK(c.waitDone()); auto t = *c.p.takeStatus();
     CHECK(t.phase == Take::Phase::Done && t.warnings.joinIntoString(" ").contains("jumped"));
-    CHECK(openMaster(o.file.getFullPathName().toStdString())->scene().lengthSamples == 50 * kBlock);
+    CHECK(openMaster(toPath(o.file))->scene().lengthSamples == 50 * kBlock);
     o.file = dir.getChildFile("cancelled.wav"); c.p.setExportOptions(o);
     CHECK(c.p.arm().isEmpty()); a.run(); c.run(); c.p.cancelTake(); CHECK(c.waitDone());
     CHECK(c.p.takeStatus()->phase == Take::Phase::Cancelled && !o.file.exists());
@@ -202,7 +210,7 @@ static void ahead(Head& h, Src& a, Comp& c, const File& dir) {
     h.playing = false; c.run(); a.run();
     CHECK(c.waitDone()); auto t = *c.p.takeStatus(); std::cout << "  " << t.error << t.warnings.joinIntoString(" | ") << "\n";
     CHECK(t.phase == Take::Phase::Done && t.warnings.joinIntoString(" ").contains("Lead vocal peaks at +6.0 dBFS")); CHECK(t.warnings.size() == 3); // the stereo sender is not run here, and is reported
-    auto r = openMaster(o.file.getFullPathName().toStdString());
+    auto r = openMaster(toPath(o.file));
     CHECK(r->scene().lengthSamples == 30 * kBlock);
     AudioBuffer<float> x(r->scene().channelCount(), 30 * kBlock); r->read(0, x.getArrayOfWritePointers(), 30 * kBlock);
     const float g = Decibels::decibelsToGain(12.0f) * 0.1f;
@@ -213,7 +221,7 @@ static void ahead(Head& h, Src& a, Comp& c, const File& dir) {
     Take k(p, o, kRate, std::numeric_limits<int64>::max() / 2); // pretend that nothing is free
     std::vector<float> q(kBlock); const float* ch[] = {q.data()}; Take::Motion m; k.push(0, kBlock, ch, &m, true);
     for (int i = 0; i < 1000 && k.busy(); ++i) Thread::sleep(5);
-    CHECK(k.phase() == Take::Phase::Failed && k.masterWritten() && k.error().contains("disk")); CHECK(openMaster(o.file.getFullPathName().toStdString())->scene().lengthSamples == kBlock);
+    CHECK(k.phase() == Take::Phase::Failed && k.masterWritten() && k.error().contains("disk")); CHECK(openMaster(toPath(o.file))->scene().lengthSamples == kBlock);
 }
 static void state(Head& h, Src& a, Comp& c) {
     std::cout << "state\n";
@@ -309,11 +317,11 @@ static void editors(Head& h, Src& a, Src& b, Src& bed, Comp& c, const File& dir)
         c.p.ui().setProperty("encoding", true, nullptr); c.p.refresh();
         { ComposerEditor e(c.p); e.setSize(1080, 700); e.refreshView(); png(e, dir.getChildFile("encode.png")); e.setSize(900, 560); e.refreshView(); png(e, dir.getChildFile("encode-min.png")); }
         // Tools without dee_shim.
-        for (auto* t : {"dee_measure_loudness", "dee_ddpjoc_encoder", "dee_dthd_encoder", "dee_ac4ajoc_encoder", "dee_ac4ims_encoder"}) { auto tool = dir.getChildFile("bare/tools").getChildFile(t); tool.create(); tool.setExecutePermission(true); }
-        ::setenv("CUBOID_DEE_DIR", dir.getChildFile("bare/tools").getFullPathName().toRawUTF8(), 1);
+        for (auto* t : {"dee_measure_loudness", "dee_ddpjoc_encoder", "dee_dthd_encoder", "dee_ac4ajoc_encoder", "dee_ac4ims_encoder"}) { auto tool = dir.getChildFile("bare/tools").getChildFile(String(t) + (SystemStats::getOperatingSystemType() & SystemStats::Windows ? ".exe" : "")); tool.create(); tool.setExecutePermission(true); }
+        setEnv("CUBOID_DEE_DIR", dir.getChildFile("bare/tools").getFullPathName());
         CHECK(encodeProblem(o, 48000).contains("dee_shim")); o.formats = {true}; c.p.setExportOptions(o); CHECK(encodeProblem(o, 48000).isEmpty());
         { ComposerEditor e(c.p); e.setSize(1080, 700); e.refreshView(); png(e, dir.getChildFile("encode-no-shim.png")); }
-        ::unsetenv("CUBOID_DEE_DIR"); c.p.ui().setProperty("encoding", false, nullptr); c.p.setExportOptions(before);
+        setEnv("CUBOID_DEE_DIR", {}); c.p.ui().setProperty("encoding", false, nullptr); c.p.setExportOptions(before);
     }
     { ComposerProcessor empty; ComposerEditor e(empty); png(e, dir.getChildFile("composer-empty.png")); }
     h.playing = false;

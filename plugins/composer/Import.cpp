@@ -136,9 +136,9 @@ void ImportButton::start(const File& f, ImportLayout layout) {
         const auto a = host_.api();
         if (p_.ui().getProperty("importAtCursor", false)) at_ = a.GetCursorPositionEx(a.project);
         std::vector<char> dir(8192, 0); a.GetProjectPathEx(a.project, dir.data(), int(dir.size()));
-        if (dir[0]) o.splitDir = dir.data();
+        if (dir[0]) o.splitDir = fromUtf8(dir.data());
     } catch (const std::exception& e) { error_ = String::fromUTF8(e.what()); finish(); return; }
-    worker_ = std::thread([this, o, path = f.getFullPathName().toStdString()] {
+    worker_ = std::thread([this, o, path = toPath(f)] {
         try {
             auto r = openMaster(path);
             plan_ = planImport(*r, o);

@@ -1,7 +1,9 @@
 // Plays imported projects without REAPER: reads the .rpp text, runs its automation and items through real Senders and
 // a real Composer, exports, and compares with the master that was imported.
 // usage: cuboid_import_test <work dir> [<Cuboid Sender.vst3>] [<master> ...]
+#ifdef __APPLE__
 #include <CoreFoundation/CoreFoundation.h>
+#endif
 #include "../composer/ComposerEditor.h"
 #include "../sender/SenderEditor.h"
 JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wshadow-field-in-constructor", "-Wnon-virtual-dtor", "-Wpragma-pack", "-Wextra-semi")
@@ -230,7 +232,7 @@ static void roundTrip(const std::string& master, const File& dir) {
             if (layout == ImportLayout::Voices && (block != 512 || host != Host::Points)) continue;
             const File out = dir.getChildFile("back.atmos");
             if (!bounce(rpp.loadFileAsString().toStdString(), dir, out, s.lengthSamples, s.sampleRate, block, host)) return;
-            auto b = openMaster(out.getFullPathName().toStdString()); CHECK(b->scene().lengthSamples == s.lengthSamples);
+            auto b = openMaster(toPath(out)); CHECK(b->scene().lengthSamples == s.lengthSamples);
             if (layout == ImportLayout::Voices) { compareVoices(*r, *b, plan); continue; }
             const auto raw = compareMasters(*r, *b), slack = compareMasters(*r, *b, 0, 130);
             CHECK(raw.unmatched == 0);
@@ -274,15 +276,41 @@ struct Stream final : IBStream {
     tresult PLUGIN_API seek(Steinberg::int64 p, int32 mode, Steinberg::int64* r) override { at = size_t(mode == kIBSeekSet ? p : mode == kIBSeekCur ? int64(at) + p : int64(d.getSize()) + p); if (r) *r = Steinberg::int64(at); return kResultOk; }
     tresult PLUGIN_API tell(Steinberg::int64* p) override { *p = Steinberg::int64(at); return kResultOk; }
 };
+/// The factory of a VST3 bundle, which stays loaded.
+static IPluginFactory* load(const File& bundle) {
+#if JUCE_MAC
+    const auto url = CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(bundle.getFullPathName().toRawUTF8()), CFIndex(bundle.getFullPathName().getNumBytesAsUTF8()), true);
+    const auto b = CFBundleCreate(nullptr, url); CFRelease(url);
+    CHECK(b && CFBundleLoadExecutable(b)); if (!b) return nullptr;
+    auto fn = [&](const char* n) { const auto s = CFStringCreateWithCString(nullptr, n, kCFStringEncodingASCII); auto* p = CFBundleGetFunctionPointerForName(b, s); CFRelease(s); return p; };
+    CHECK(reinterpret_cast<bool (*)(CFBundleRef)>(fn("bundleEntry"))(b));
+    return reinterpret_cast<IPluginFactory* (*)()>(fn("GetPluginFactory"))();
+#else
+    static DynamicLibrary lib;
+    const auto name = bundle.getFileNameWithoutExtension();
+#if JUCE_WINDOWS
+    CHECK(lib.open(bundle.getChildFile("Contents/x86_64-win/" + name + ".vst3").getFullPathName()));
+    if (auto* f = lib.getFunction("InitDll")) reinterpret_cast<bool (*)()>(f)();
+#else
+    CHECK(lib.open(bundle.getChildFile("Contents/x86_64-linux/" + name + ".so").getFullPathName()));
+    if (auto* f = lib.getFunction("ModuleEntry")) reinterpret_cast<bool (*)(void*)>(f)(lib.getNativeHandle());
+#endif
+    auto* get = lib.getFunction("GetPluginFactory");
+    return get ? reinterpret_cast<IPluginFactory* (PLUGIN_API*)()>(get)() : nullptr;
+#endif
+}
+/// A class ID as 32 hex digits. In memory its first three fields are little-endian on Windows.
+static String idText(const char* cid) {
+    std::array<char, 16> b; std::memcpy(b.data(), cid, 16);
+#if COM_COMPATIBLE
+    std::reverse(b.begin(), b.begin() + 4); std::reverse(b.begin() + 4, b.begin() + 6); std::reverse(b.begin() + 6, b.begin() + 8);
+#endif
+    return String::toHexString(b.data(), 16, 0).toUpperCase();
+}
 /// Loads the real plugin, gives it a track's state from project text, and drives it with points inside a block.
 static void check(const File& bundle, const std::string& text) {
     std::cout << "VST3 " << bundle.getFileName() << "\n";
-    const auto url = CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(bundle.getFullPathName().toRawUTF8()), CFIndex(bundle.getFullPathName().getNumBytesAsUTF8()), true);
-    const auto b = CFBundleCreate(nullptr, url); CFRelease(url);
-    CHECK(b && CFBundleLoadExecutable(b)); if (!b) return;
-    auto fn = [&](const char* n) { const auto s = CFStringCreateWithCString(nullptr, n, kCFStringEncodingASCII); auto* p = CFBundleGetFunctionPointerForName(b, s); CFRelease(s); return p; };
-    CHECK(reinterpret_cast<bool (*)(CFBundleRef)>(fn("bundleEntry"))(b));
-    auto* factory = reinterpret_cast<IPluginFactory* (*)()>(fn("GetPluginFactory"))();
+    auto* factory = load(bundle); CHECK(factory); if (!factory) return;
     std::istringstream in(text); const auto project = parse(in); const Block* track = nullptr;
     for (auto& t : project.blocks) if (t.head[0] == "TRACK" && t.find("FXCHAIN") && !t.find("FXCHAIN")->line("nothing") && String((*t.line("NAME"))[1]) == "Corners A") track = &t;
     CHECK(track); const auto& chunk = *track->find("FXCHAIN")->find("VST");
@@ -291,7 +319,7 @@ static void check(const File& bundle, const std::string& text) {
         PClassInfo c; factory->getClassInfo(i, &c);
         const bool audio = !std::strcmp(c.category, "Audio Module Class");
         if (audio) { std::memcpy(id, c.cid, 16); found = true; } else std::memcpy(controllerId, c.cid, 16);
-        if (audio) { const auto hex = String::toHexString(c.cid, 16, 0).toUpperCase(); CHECK(chunk.head[5] == (String(std::stoul(chunk.head[5])) + "{" + hex + "}").toStdString()); CHECK(chunk.head[1] == "VST3: " + std::string(c.name) + " (Cuboid)"); }
+        if (audio) { const auto hex = idText(c.cid); CHECK(chunk.head[5] == (String(std::stoul(chunk.head[5])) + "{" + hex + "}").toStdString()); CHECK(chunk.head[1] == "VST3: " + std::string(c.name) + " (Cuboid)"); }
     }
     CHECK(found);
     Vst::IComponent* comp = nullptr; CHECK(factory->createInstance(id, Vst::IComponent_iid, reinterpret_cast<void**>(&comp)) == kResultOk);

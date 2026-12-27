@@ -1,3 +1,4 @@
+#ifdef __APPLE__
 #include <unistd.h>
 // Checks our masters with Dolby's own tools, where the user has them installed. macOS paths only.
 #include "../../core/src/formats/Internal.h"
@@ -88,3 +89,4 @@ TEST_CASE("Dolby's tools read our masters as we meant them") {
     }
     fs::remove_all(dir);
 }
+#endif

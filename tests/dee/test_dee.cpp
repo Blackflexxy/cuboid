@@ -8,12 +8,18 @@
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
-#include <fcntl.h>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <thread>
+#ifdef _WIN32
+#include <process.h>
+#include <windows.h>
+#else
+#include <fcntl.h>
 #include <unistd.h>
+#endif
 using namespace cuboid;
 using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::MessageMatches;
@@ -21,13 +27,29 @@ namespace fs = std::filesystem;
 namespace {
 std::string slurp(const fs::path& p) { std::ifstream f(p, std::ios::binary); return {std::istreambuf_iterator<char>(f), {}}; }
 void spit(const fs::path& p, const std::string& s) { std::ofstream(p, std::ios::binary) << s; }
+#ifdef _WIN32
+int openFds() { return 0; } // the C++ runtime opens handles of its own
+int processId() { return _getpid(); }
+bool running(int pid) {
+    const HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, DWORD(pid));
+    const bool r = p && WaitForSingleObject(p, 0) != WAIT_OBJECT_0;
+    if (p) CloseHandle(p);
+    return r;
+}
+void setEnv(const char* k, const fs::path& v) { _wputenv_s(std::wstring(k, k + strlen(k)).c_str(), v.c_str()); }
+#else
+int processId() { return ::getpid(); }
+bool running(int pid) { return ::kill(pid, 0) == 0; }
+void setEnv(const char* k, const fs::path& v) { if (v.empty()) ::unsetenv(k); else ::setenv(k, v.c_str(), 1); }
 int openFds() { int n = 0; for (int i = 0; i < 1024; ++i) n += ::fcntl(i, F_GETFD) != -1; return n; }
+#endif
+fs::path program(const char* name) { return std::string(name) + fs::path(CUBOID_FAKE_DEE).extension().string(); }
 
 struct Dir {
     fs::path p;
     explicit Dir(const std::string& name = "cuboid dee тест") {
         static int n = 0;
-        p = fs::temp_directory_path() / (name + " " + std::to_string(::getpid()) + "-" + std::to_string(n++));
+        p = fs::temp_directory_path() / (name + " " + std::to_string(processId()) + "-" + std::to_string(n++));
         fs::create_directories(p);
     }
     ~Dir() { std::error_code e; fs::remove_all(p, e); }
@@ -41,8 +63,7 @@ struct Fake : Dir {
         fs::create_directories(p / "out");
         for (auto t : {"dee_measure_loudness", "dee_ddpjoc_encoder", "dee_dthd_encoder", "dee_ac4ajoc_encoder", "dee_ac4ims_encoder", "dee_shim"}) {
             if (!shim && t == std::string("dee_shim")) continue;
-            fs::copy_file(fs::path(CUBOID_FIXTURES) / "../dee/fake_dee.sh", o.toolsDir / t);
-            fs::permissions(o.toolsDir / t, fs::perms::owner_all);
+            fs::copy_file(CUBOID_FAKE_DEE, o.toolsDir / program(t));
         }
         o.input = p / "in $(touch x).atmos";
         for (size_t i = 0; i < formats.size(); ++i) o.outputs.push_back({formats[i], deeOutputPath(p / "out" / "o ut", formats, i)});
@@ -53,9 +74,10 @@ struct Fake : Dir {
     std::string args(const std::string& tool) const { return slurp(o.toolsDir / (tool + ".args")); }
     int pid(const std::string& tool = "dee_ddpjoc_encoder") const { return std::atoi(slurp(o.toolsDir / (tool + ".pid")).c_str()); }
 };
-dee::Command command(const DeeOptions& o, F f, int rate = 0) { return dee::encodeCommand(o, {f, "/o", rate}, "/t", "/s/dee_shim", o.input, "/m.json", -19, "/w", "/w/out"); }
+[[maybe_unused]] dee::Command command(const DeeOptions& o, F f, int rate = 0) { return dee::encodeCommand(o, {f, "/o", rate}, "/t", "/s/dee_shim", o.input, "/m.json", -19, "/w", "/w/out"); }
 }
 
+#ifndef _WIN32 // the expected paths are POSIX ones
 TEST_CASE("arguments") {
     DeeOptions o;
     o.input = "/a b/in.atmos";
@@ -102,6 +124,7 @@ TEST_CASE("arguments") {
     CHECK(c.exe == "/t/dee_dthd_encoder");
     CHECK(has(c, "--presentation", "atmos:number_of_elements=16:legacy_authoring=0:drc_profile=film_light"));
 }
+#endif
 
 TEST_CASE("output names") {
     const std::vector<F> all{F::DdpStreaming, F::DdpStandard, F::DdpBluray, F::TrueHd, F::Ac4Atmos, F::Ac4Ims}, one{F::DdpStandard};
@@ -232,17 +255,18 @@ TEST_CASE("fake tools: cancel stops the child, and DEE behind dee_shim") {
     CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
     const int pid = t.pid(format == F::TrueHd ? "dee_dthd_encoder" : format == F::Ac4Ims ? "dee_ac4ims_encoder" : "dee_ddpjoc_encoder");
     REQUIRE(pid > 0);
-    CHECK(::kill(pid, 0) == -1);
+    CHECK_FALSE(running(pid));
     CHECK(t.outputs() == 0);
 }
 
 TEST_CASE("fake tools: a throwing progress callback stops the child") {
     Fake t("hang");
     CHECK_THROWS_WITH(deeRun(t.o, [](DeeProgress p) { if (p.stage == DeeProgress::Encode) throw std::runtime_error("ui"); }), "ui");
-    CHECK(::kill(t.pid(), 0) == -1);
+    CHECK_FALSE(running(t.pid()));
     CHECK(t.outputs() == 0);
 }
 
+#ifndef _WIN32
 TEST_CASE("fake tools: a host that ignores SIGCHLD") {
     const auto old = std::signal(SIGCHLD, SIG_IGN);
     Fake good("ok"), bad("fail");
@@ -250,6 +274,7 @@ TEST_CASE("fake tools: a host that ignores SIGCHLD") {
     CHECK_THROWS_WITH(deeRun(bad.o), ContainsSubstring("Unsupported thing."));
     std::signal(SIGCHLD, old);
 }
+#endif
 
 TEST_CASE("bad options fail before anything runs") {
     Fake t("ok");
@@ -291,12 +316,12 @@ TEST_CASE("without dee_shim") {
     t.o.phaseShift = false;
     CHECK_THAT(deeProblem(t.o, F::DdpStreaming), ContainsSubstring("phase shift"));
     // Above the tools folder counts too, and the variable goes first.
-    fs::copy_file(fs::path(CUBOID_FIXTURES) / "../dee/fake_dee.sh", t.p / "dee_shim");
-    fs::permissions(t.p / "dee_shim", fs::perms::owner_all);
-    CHECK(findDeeShim(t.o.toolsDir) == t.p / "dee_shim");
-    ::setenv("CUBOID_DEE_SHIM", (t.o.toolsDir / "dee_ddpjoc_encoder").c_str(), 1);
-    CHECK(findDeeShim(t.o.toolsDir) == t.o.toolsDir / "dee_ddpjoc_encoder");
-    ::unsetenv("CUBOID_DEE_SHIM");
+    const auto shim = t.p / program("dee_shim"), other = t.o.toolsDir / program("dee_ddpjoc_encoder");
+    fs::copy_file(CUBOID_FAKE_DEE, shim);
+    CHECK(findDeeShim(t.o.toolsDir) == shim);
+    setEnv("CUBOID_DEE_SHIM", other);
+    CHECK(findDeeShim(t.o.toolsDir) == other);
+    setEnv("CUBOID_DEE_SHIM", {});
 }
 
 namespace {

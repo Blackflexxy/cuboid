@@ -5,7 +5,7 @@
 #include <stdexcept>
 namespace cuboid {
 namespace fs = std::filesystem;
-using fmt::compact; using fmt::utf8;
+using fmt::compact;
 namespace {
 struct Plugin { const char* name; const char* file; const char* code; int channels; };
 constexpr Plugin kSender{"Cuboid Sender", "Cuboid Sender.vst3", "Csnd", 2}, kComposer{"Cuboid Composer", "Cuboid Composer.vst3", "Ccmp", 2};

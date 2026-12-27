@@ -1,6 +1,7 @@
 #pragma once
 // Private to core/src/formats and its tests.
 #include "cuboid/Master.h"
+#include "cuboid/Path.h"
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
@@ -9,8 +10,7 @@
 namespace cuboid::fmt {
 namespace fs = std::filesystem;
 
-std::string utf8(const fs::path&);
-fs::path fromUtf8(std::string_view);
+using cuboid::utf8; using cuboid::fromUtf8;
 fs::path withSuffix(const fs::path&, const char* suffix); ///< appends, unlike replace_extension
 [[noreturn]] void fail(const std::string&);
 

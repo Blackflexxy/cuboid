@@ -2,8 +2,6 @@
 #include <algorithm>
 #include <cmath>
 namespace cuboid::fmt {
-std::string utf8(const fs::path& p) { const auto s = p.u8string(); return {s.begin(), s.end()}; }
-fs::path fromUtf8(std::string_view s) { return fs::path(std::u8string(s.begin(), s.end())); }
 fs::path withSuffix(const fs::path& p, const char* suffix) { fs::path r = p; r += suffix; return r; }
 void fail(const std::string& m) { throw std::runtime_error(m); }
 

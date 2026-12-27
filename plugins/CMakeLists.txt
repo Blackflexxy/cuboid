@@ -4,8 +4,10 @@ set(cuboid_common common/CubeView.cpp common/Look.cpp)
 set(cuboid_sender sender/SenderProcessor.cpp sender/SenderEditor.cpp sender/SenderVst3.cpp)
 set(cuboid_composer composer/ComposerProcessor.cpp composer/ComposerEditor.cpp composer/EncodePanel.cpp composer/Take.cpp composer/Keyframes.cpp composer/Import.cpp)
 # Corners are compared exactly on purpose. Per source, because JUCE's flags come after the target's.
-set_source_files_properties(${cuboid_common} ${cuboid_sender} ${cuboid_composer} sender/SenderPlugin.cpp composer/ComposerPlugin.cpp test/HeadlessTest.cpp test/ImportTest.cpp
-  PROPERTIES COMPILE_OPTIONS "-Wno-float-equal")
+if(NOT MSVC)
+  set_source_files_properties(${cuboid_common} ${cuboid_sender} ${cuboid_composer} sender/SenderPlugin.cpp composer/ComposerPlugin.cpp test/HeadlessTest.cpp test/ImportTest.cpp
+    PROPERTIES COMPILE_OPTIONS "-Wno-float-equal")
+endif()
 
 function(cuboid_setup target)
   target_compile_definitions(${target} PUBLIC
@@ -46,11 +48,11 @@ endif()
 
 if(CUBOID_BUILD_PLUGIN_TESTS)
   juce_add_console_app(cuboid_plugin_test PRODUCT_NAME "cuboid_plugin_test")
-  target_sources(cuboid_plugin_test PRIVATE ${cuboid_common} ${cuboid_sender} ${cuboid_composer} test/HeadlessTest.cpp)
+  target_sources(cuboid_plugin_test PRIVATE ${cuboid_common} ${cuboid_sender} ${cuboid_composer} test/HeadlessTest.cpp ${CUBOID_MANIFEST})
   cuboid_setup(cuboid_plugin_test)
   target_link_libraries(cuboid_plugin_test PRIVATE cuboid_render cuboid_formats cuboid_dee cuboid_import)
   juce_add_console_app(cuboid_import_test PRODUCT_NAME "cuboid_import_test")
-  target_sources(cuboid_import_test PRIVATE ${cuboid_common} ${cuboid_sender} ${cuboid_composer} test/ImportTest.cpp)
+  target_sources(cuboid_import_test PRIVATE ${cuboid_common} ${cuboid_sender} ${cuboid_composer} test/ImportTest.cpp ${CUBOID_MANIFEST})
   cuboid_setup(cuboid_import_test)
   target_link_libraries(cuboid_import_test PRIVATE cuboid_render cuboid_formats cuboid_dee cuboid_import)
 endif()

@@ -93,7 +93,7 @@ void Take::run() {
     std::unique_ptr<MasterWriter> writer;
     try {
         writer = opt_.adm ? makeAdmWriter() : makeDamfWriter();
-        writer->open(opt_.file.getFullPathName().toStdString(), uint32_t(rate_), plan_.channels());
+        writer->open(toPath(opt_.file), uint32_t(rate_), plan_.channels());
         bool full = false;
         for (int64 checked = -1; !cancel_.load();) {
             // Once per recorded second. Stopping early leaves room to finish the file properly.
@@ -165,12 +165,11 @@ DeeOptions deeOptions(const ExportOptions& o) {
     auto d = o.dee;
     if (const auto tools = findDeeTools(); findDeeShim(tools).empty()) d = withoutShimExtras(d);
     if (o.adm) d.warpMode.clear();
-    const auto path = [](const File& f) { return std::filesystem::path(f.getFullPathName().toStdString()); };
-    d.input = path(o.file);
+    d.input = toPath(o.file);
     std::vector<DeeFormat> formats;
     for (size_t i = 0; i < o.formats.size(); ++i) if (o.formats[i]) formats.push_back(DeeFormat(i));
     d.outputs.clear();
-    for (size_t i = 0; i < formats.size(); ++i) d.outputs.push_back({formats[i], deeOutputPath(path(o.file.withFileExtension("")), formats, i), o.rates[size_t(formats[i])]});
+    for (size_t i = 0; i < formats.size(); ++i) d.outputs.push_back({formats[i], deeOutputPath(toPath(o.file.withFileExtension("")), formats, i), o.rates[size_t(formats[i])]});
     return d;
 }
 String encodeProblem(const ExportOptions& o, double sampleRate) {
