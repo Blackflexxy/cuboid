@@ -25,6 +25,7 @@ Tests against Dolby's tools skip themselves when the tools are absent. Sources a
 | `cli/` | `cmd_*.cpp` register themselves through `Commands.h` |
 | `plugins/{common,sender,composer}` | JUCE 9 |
 | `tests/<module>`, `plugins/test` | Catch2; headless plugin tests |
+| `.github/workflows/build.yml`, `scripts/package.sh` | CI for three systems; tags `v*` make a release |
 
 ## Rules
 
@@ -43,6 +44,10 @@ Tests against Dolby's tools skip themselves when the tools are absent. Sources a
 - Do not install plugins or start a DAW unless asked. For REAPER use `-newinst -cfgfile <temp>/reaper.ini`, so the
   user's settings stay untouched.
 
+- **Paths**: `utf8()` and `fromUtf8()` from `cuboid/Path.h`, or `toPath(File)` in plugins; never `path.string()` or a path
+  made from `std::string` in `core/` and `plugins/`. On Windows those use the system's code page.
+- macOS CI minutes cost ten times as much: check Linux and Windows first, then start macOS by hand.
+
 ## Facts that cost time to find
 
 - DAMF audio is CAF, 24-bit little-endian. Files over 4 GB must be RF64: Dolby's tools reject the BW64 tag.
@@ -54,4 +59,6 @@ Tests against Dolby's tools skip themselves when the tools are absent. Sources a
 - In 7.1.4, ceiling positions with |x| or |y| above 0.5 sound the same. That is the format's speaker layout, not a bug.
 - JUCE's VST3 wrapper keeps one automation point per block; `SenderVst3.cpp` reads them all.
 - JUCE adds `moduleinfo.json` after signing, so `plugins/CMakeLists.txt` signs the VST3s again.
+- MSVC aligns to 8192 at most, so the bus layout differs on Windows (`kPage`).
+- `*Win.cpp` holds the Windows half of the bus and of `runTool`; `tests/dee/fake_dee.cpp` stands in for DEE everywhere.
 - REAPER take channel modes: 3..66 are channels 1..64, 131..194 are 65..128.

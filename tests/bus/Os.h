@@ -9,6 +9,8 @@
 #ifdef _WIN32
 #include <process.h>
 #include <windows.h>
+#undef near
+#undef far
 #else
 #include <csignal>
 #include <fcntl.h>

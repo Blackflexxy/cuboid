@@ -1,6 +1,7 @@
 // Other processes are this same executable, started with the hidden test case "child" and a script
 // in the environment; they talk back through a pipe.
 #include "Os.h"
+#include <algorithm>
 #include <atomic>
 #include <catch2/generators/catch_generators.hpp>
 #include <cmath>

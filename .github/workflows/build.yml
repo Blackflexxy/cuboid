@@ -23,6 +23,7 @@ jobs:
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 500M
+      CCACHE_BASEDIR: ${{ github.workspace }}
     strategy:
       fail-fast: false
       matrix:
@@ -42,9 +43,19 @@ jobs:
       - name: macOS packages
         if: runner.os == 'macOS'
         run: brew install -q ninja ccache
+      - name: Windows packages
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install -y --no-progress ninja ccache
+          # Ninja needs the compiler's environment, which the Visual Studio generator would find by itself.
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | Where-Object { $_ -match '^(INCLUDE|LIB|LIBPATH|Path|VC\w*|Windows\w*|UCRT\w*|UniversalCRT\w*)=' } | ForEach-Object {
+            if ($_ -match '^Path=(.*)') { $Matches[1] -split ';' | Select-Object -First 25 | ForEach-Object { $_ } | Set-Variable p; [array]::Reverse($p); $p | Where-Object { $_ } | Add-Content $env:GITHUB_PATH }
+            else { $_ | Add-Content $env:GITHUB_ENV }
+          }
       - name: Compiler cache
-        if: runner.os != 'Windows'
-        uses: actions/cache@v6
+        uses: actions/cache/restore@v6
         with:
           path: .ccache
           key: ccache-${{ matrix.name }}-${{ github.sha }}
@@ -53,17 +64,22 @@ jobs:
         run: ./scripts/bootstrap.sh
       - name: Configure
         run: |
+          args=(-G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
           case "$RUNNER_OS" in
-            Windows) args=(-G "Visual Studio 17 2022" -A x64) ;;
-            macOS) args=(-G Ninja -DCUBOID_UNIVERSAL=ON) ;;
-            *) args=(-G Ninja) ;;
+            Windows) args+=(-DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl) ;; # Git Bash and MinGW come first in PATH
+            macOS) args+=(-DCUBOID_UNIVERSAL=ON) ;;
           esac
-          [ "$RUNNER_OS" = Windows ] || args+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
           cmake -S . -B build "${args[@]}" -DCMAKE_BUILD_TYPE=Release -DCUBOID_BUILD_PLUGIN_TESTS=ON
       - name: Build
-        run: cmake --build build --config Release --parallel
+        run: cmake --build build && ccache -s | head -8
+      - name: Save the compiler cache
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ccache-${{ matrix.name }}-${{ github.sha }}
       - name: Core tests
-        run: ctest --test-dir build -C Release --timeout 200 --output-on-failure
+        run: ctest --test-dir build --timeout 200 --output-on-failure
       - name: Plugin tests
         run: |
           find_test() { find build/plugins -type f \( -name "$1" -o -name "$1.exe" \) -path '*Release*' | head -1; }

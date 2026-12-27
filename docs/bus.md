@@ -1,12 +1,12 @@
 # The Sender to Composer bus
 
-Code: `core/include/cuboid/Bus.h` (interface), `core/src/bus/Region.*` (shared memory object), `core/src/bus/Bus.cpp` (audio).
+Code: `core/include/cuboid/Bus.h` (interface), `core/src/bus/Region*` (shared memory object; `RegionWin.cpp` on Windows), `core/src/bus/Bus.cpp` (audio).
 
 ## Memory layout (version 1)
 
 One region per session, 194 MB of address space, sparse. A slot in use costs 1.5 MB; an unused one nothing.
 
-- Header, 16 KB: magic and version, random region id, `closing`, 256 member processes. These fields never change
+- Header, 16 KB (8 KB on Windows): magic and version, random region id, `closing`, 256 member processes. These fields never change
   between versions, so that any build can judge and retire any region. Then the `mirror` flag.
 - 128 slots. Each has an owner word (pid, hash of the process start time, generation), source info (seqlock),
   4096 records of 128 bytes and a ring of 2^18 float samples (5.4 s at 48 kHz, 2.7 s at 96 kHz).
@@ -15,8 +15,12 @@ All-zero memory is the valid initial state, so nobody has to be "the creator". C
 
 ## Backends
 
+On Windows there is one backend, a named section `Local\cuboid-<hash of session>`. It disappears with its last user, so
+`closing` and the clean-up below do not apply. Its whole size counts towards the commit limit, but not as used memory.
+The rest of this section is about macOS and Linux.
+
 POSIX shm `/cuboid-<hash of uid and session>`, and a sparse file with the same content in
-`~/Library/Caches/cuboid-<uid>/` (or the user's temp directory). A process opens both if it can.
+`~/Library/Caches/cuboid-<uid>/`, on Linux `~/.cache/cuboid-<uid>/` (or the temp directory). A process opens both if it can.
 
 - Audio goes through shm. The file stays practically empty.
 - A process that may not use shm sets `mirror` in the file, and all writers then publish to both.
@@ -57,4 +61,4 @@ after copying, so overwritten audio is reported as `Missing`, never returned.
 - `isLive()` does no system calls, so a crashed sender looks live until someone calls `source()` or joins.
 - Where the sandbox hides start times, a recycled pid can keep a slot until that process ends.
 - One reader object serves one audio thread at a time.
-- Windows: not implemented; both functions return an error.
+- Windows: programs run as administrator and normal ones may not be able to share a session.
