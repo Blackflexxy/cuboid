@@ -5,3 +5,4 @@ external/
 /cuboid-*.zip
 /cuboid-*.tar.gz
 /test-out/
+.ccache/

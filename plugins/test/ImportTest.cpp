@@ -273,7 +273,7 @@ struct Stream final : IBStream {
     Steinberg::uint32 PLUGIN_API release() override { return 1; }
     tresult PLUGIN_API read(void* b, int32 n, int32* got) override { const auto m = std::min(size_t(n), d.getSize() - at); std::memcpy(b, static_cast<char*>(d.getData()) + at, m); at += m; if (got) *got = int32(m); return kResultOk; }
     tresult PLUGIN_API write(void*, int32, int32*) override { return kResultFalse; }
-    tresult PLUGIN_API seek(Steinberg::int64 p, int32 mode, Steinberg::int64* r) override { at = size_t(mode == kIBSeekSet ? p : mode == kIBSeekCur ? int64(at) + p : int64(d.getSize()) + p); if (r) *r = Steinberg::int64(at); return kResultOk; }
+    tresult PLUGIN_API seek(Steinberg::int64 p, int32 mode, Steinberg::int64* r) override { at = size_t(mode == kIBSeekSet ? p : mode == kIBSeekCur ? juce::int64(at) + p : juce::int64(d.getSize()) + p); if (r) *r = Steinberg::int64(at); return kResultOk; }
     tresult PLUGIN_API tell(Steinberg::int64* p) override { *p = Steinberg::int64(at); return kResultOk; }
 };
 /// The factory of a VST3 bundle, which stays loaded.

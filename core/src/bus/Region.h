@@ -15,7 +15,12 @@ inline constexpr uint64_t kMagic = 0x43554230'00000000ull, kVersion = 1; // "CUB
 inline constexpr uint64_t kRing = 1u << 18;    // audio samples per slot: 5.4 s at 48 kHz
 inline constexpr uint64_t kRecords = 1u << 12; // publish() calls remembered per slot
 inline constexpr uint64_t kMaxChunk = 1u << 15; // larger publishes are split
+#ifdef _WIN32
+inline constexpr size_t kPage = 8192; // the largest alignment MSVC knows
+#else
 inline constexpr size_t kPage = 16384;
+#endif
+inline constexpr size_t kTouch = 4096; // stride that reaches every page on any of our systems
 
 // Identity of a process: pid:24 | hash of its start time:24 | generation:16. pid 0 = nobody.
 inline constexpr uint64_t kGenMask = 0xffff;

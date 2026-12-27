@@ -49,8 +49,8 @@ public:
         s.infoSeq.store(s.infoSeq.load() | 1); // unreadable until setInfo()
         // Fault the pages in now rather than on the audio thread.
         auto touch = [](auto& x) { auto v = x.load(); x.compare_exchange_strong(v, v); };
-        for (size_t i = 0; faultIn && i < kRecords; i += kPage / sizeof(Record)) touch(s.records[i].w[0]);
-        for (size_t i = 0; faultIn && i < kRing; i += kPage / sizeof(float)) touch(s.audio[i]);
+        for (size_t i = 0; faultIn && i < kRecords; i += kTouch / sizeof(Record)) touch(s.records[i].w[0]);
+        for (size_t i = 0; faultIn && i < kRing; i += kTouch / sizeof(float)) touch(s.audio[i]);
         return true;
     }
     void drop() noexcept {
@@ -300,8 +300,8 @@ public:
             if (!isAlive(owner)) { s.owner.compare_exchange_strong(owner, owner & kGenMask); continue; }
             if (touched_[g][slot].exchange(owner) != owner) { // map the pages before the audio thread needs them
                 [[maybe_unused]] volatile double sink;
-                for (size_t i = 0; i < kRecords; i += kPage / sizeof(Record)) sink = double(s.records[i].w[0].load(relaxed));
-                for (size_t i = 0; i < kRing; i += kPage / sizeof(float)) sink = s.audio[i].load(relaxed);
+                for (size_t i = 0; i < kRecords; i += kTouch / sizeof(Record)) sink = double(s.records[i].w[0].load(relaxed));
+                for (size_t i = 0; i < kRing; i += kTouch / sizeof(float)) sink = s.audio[i].load(relaxed);
             }
             for (int tries = 0; tries < 1000; ++tries) {
                 const auto seq = s.infoSeq.load(acquire);
